@@ -19,7 +19,7 @@ ARG JRE_SHA256
 
 USER root
 
-RUN apk add --no-cache bash ca-certificates curl tar gzip
+RUN apk add --no-cache bash ca-certificates curl
 
 # Install & verify Eclipse Temurin 21 JRE
 RUN mkdir -p /opt/java && \
