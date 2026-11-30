@@ -1,0 +1,72 @@
+# Example values for deploying ghcr.io/taha2samy-3/keycloak-oci with the Bitnami Keycloak Helm chart.
+# Adjust image.tag, hostname, database, and OTel collector endpoint for your environment.
+
+image:
+  registry: ghcr.io
+  repository: taha2samy-3/keycloak-oci
+  tag: "26.8.2"
+  pullPolicy: IfNotPresent
+
+# Override Bitnami entrypoint/args so the pre-built official Keycloak image runs in optimized mode
+command:
+  - /opt/keycloak/bin/kc.sh
+args:
+  - start
+  - --optimized
+
+replicaCount: 2
+
+# Disable Bitnami's bundled PostgreSQL if using an external/managed PostgreSQL
+postgresql:
+  enabled: false
+
+externalDatabase:
+  host: postgres.example.internal
+  port: 5432
+  database: keycloak
+  user: keycloak
+  existingSecret: keycloak-db-secret
+  existingSecretPasswordKey: password
+
+# Required runtime environment variables (build-time flags are already baked into the image)
+extraEnvVars:
+  - name: KC_HOSTNAME
+    value: "https://auth.example.com/auth"
+  - name: KC_PROXY_HEADERS
+    value: "xforwarded"
+  - name: KC_HTTP_ENABLED
+    value: "true"
+  # OpenTelemetry runtime export (traces, metrics, logs)
+  - name: KC_TELEMETRY_ENDPOINT
+    value: "http://signoz-otel-collector.platform.svc.cluster.local:4317"
+  - name: KC_TELEMETRY_PROTOCOL
+    value: "grpc"
+  - name: KC_TELEMETRY_SERVICE_NAME
+    value: "keycloak"
+
+# Health probes matching KC_HTTP_RELATIVE_PATH=/auth and KC_HEALTH_ENABLED=true
+customLivenessProbe:
+  httpGet:
+    path: /auth/health/live
+    port: 9000
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+customReadinessProbe:
+  httpGet:
+    path: /auth/health/ready
+    port: 9000
+  initialDelaySeconds: 20
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+customStartupProbe:
+  httpGet:
+    path: /auth/health/started
+    port: 9000
+  initialDelaySeconds: 15
+  periodSeconds: 5
+  failureThreshold: 24
