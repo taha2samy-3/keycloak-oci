@@ -227,11 +227,11 @@ jobs:
           CFG=$(docker run --rm keycloak-oci:verify show-config)
           echo "$CFG"
           echo "$CFG" | grep -q "kc.db =  postgres"
+          echo "$CFG" | grep -q "kc.optimized =  true"
           echo "$CFG" | grep -q "kc.http-relative-path =  /auth"
           echo "$CFG" | grep -q "kc.health-enabled =  true"
           echo "$CFG" | grep -q "kc.metrics-enabled =  true"
-          echo "$CFG" | grep -q "kc.cache =  ispn"
-          echo "$CFG" | grep -q "kc.cache-stack =  kubernetes"
+          echo "$CFG" | grep -q "kc.features =  opentelemetry-metrics,opentelemetry-logs"
           echo "$CFG" | grep -q "kc.tracing-enabled =  true"
           echo "$CFG" | grep -q "kc.telemetry-metrics-enabled =  true"
           echo "$CFG" | grep -q "kc.telemetry-logs-enabled =  true"
