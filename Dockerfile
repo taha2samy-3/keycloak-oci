@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
-ARG WOLFI_BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest
+ARG WOLFI_BASE_IMAGE=cgr.dev/chainguard/wolfi-base@sha256:f451ed0bb366a673c00f8c785c525714aee443096c7e2376b7b98aa0b74c88d7
 ARG KEYCLOAK_VERSION=26.8.2
-ARG KEYCLOAK_SHA1=
+ARG KEYCLOAK_SHA1=7918de2786c7db466152128bea350becbd40a58f
 ARG JRE_VERSION=21.0.13.1+2
 ARG JRE_URL=https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz
 ARG JRE_SHA256=18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0
