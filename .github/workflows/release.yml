@@ -49,7 +49,7 @@ jobs:
       change_reason: ${{ steps.check.outputs.change_reason }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve latest stable Keycloak, Eclipse Temurin 21, and Wolfi digest
         id: resolve
@@ -155,7 +155,7 @@ jobs:
       release_tag: ${{ steps.release.outputs.release_tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Update pinned versions in Dockerfile if changed
         if: needs.resolve-updates.outputs.pins_changed == 'true'
@@ -330,7 +330,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build release changelog site
         env:
