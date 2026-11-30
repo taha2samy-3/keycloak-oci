@@ -1,8 +1,8 @@
-name: Build and Push Keycloak OCI 1.1
+name: Build and Push Keycloak OCI 1.1 (Wolfi + Temurin)
 
 on:
   schedule:
-    # Check daily at 03:00 UTC for new stable Keycloak releases
+    # Daily check at 03:00 UTC for Keycloak, Eclipse Temurin 21, and Wolfi OS security updates
     - cron: "0 3 * * *"
   push:
     branches:
@@ -14,7 +14,7 @@ on:
         required: false
         default: ""
       force_build:
-        description: "Force rebuild even if tag already exists in GHCR"
+        description: "Force rebuild even if versions and Wolfi digest have not changed"
         type: boolean
         required: false
         default: false
@@ -24,85 +24,148 @@ permissions:
   packages: write
   id-token: write
   attestations: write
+  security-events: write
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  resolve-version:
+  resolve-updates:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.resolve.outputs.version }}
+      keycloak_version: ${{ steps.resolve.outputs.keycloak_version }}
+      keycloak_sha1: ${{ steps.resolve.outputs.keycloak_sha1 }}
+      jre_version: ${{ steps.resolve.outputs.jre_version }}
+      jre_url: ${{ steps.resolve.outputs.jre_url }}
+      jre_sha256: ${{ steps.resolve.outputs.jre_sha256 }}
+      wolfi_base_image: ${{ steps.resolve.outputs.wolfi_base_image }}
       should_build: ${{ steps.check.outputs.should_build }}
+      pins_changed: ${{ steps.check.outputs.pins_changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve latest stable Keycloak version
+      - name: Resolve latest stable Keycloak, Eclipse Temurin 21, and Wolfi digest
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ github.event.inputs.keycloak_version }}
         run: |
-          if [ -n "$INPUT_VERSION" ]; then
-            VERSION="$INPUT_VERSION"
-          else
-            VERSION=$(gh api repos/keycloak/keycloak/releases --paginate=false \
-              --jq '[.[] | select(.prerelease == false and .draft == false) | .tag_name][0]')
-          fi
-          if [ -z "$VERSION" ] || [ "$VERSION" = "null" ]; then
-            echo "Failed to resolve Keycloak version" >&2
-            exit 1
-          fi
-          echo "Resolved Keycloak stable version: $VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          python3 - << 'PY'
+          import json, os, subprocess, urllib.request
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          def get_json(url):
+              req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "keycloak-oci-ci"})
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  return json.loads(r.read().decode())
 
-      - name: Check if image tag already exists
+          # 1. Keycloak latest stable
+          kc_ver = os.environ.get("INPUT_VERSION", "").strip()
+          if not kc_ver:
+              kc_ver = subprocess.check_output(
+                  ["gh", "api", "repos/keycloak/keycloak/releases", "--jq",
+                   '[.[] | select(.prerelease == false and .draft == false) | .tag_name][0]'],
+                  text=True
+              ).strip()
+
+          sha1_url = f"https://github.com/keycloak/keycloak/releases/download/{kc_ver}/keycloak-{kc_ver}.tar.gz.sha1"
+          with urllib.request.urlopen(urllib.request.Request(sha1_url, headers={"User-Agent": "keycloak-oci-ci"}), timeout=20) as r:
+              kc_sha1 = r.read().decode().strip().split()[0]
+
+          # 2. Eclipse Temurin 21 JRE latest
+          adopt = get_json("https://api.adoptium.net/v3/assets/latest/21/hotspot?os=linux&architecture=x64&image_type=jre")[0]
+          jre_ver = adopt["release_name"].replace("jdk-", "")
+          jre_url = adopt["binary"]["package"]["link"]
+          jre_sha = adopt["binary"]["package"]["checksum"]
+
+          # 3. Wolfi base digest
+          raw = subprocess.check_output(
+              ["docker", "buildx", "imagetools", "inspect", "cgr.dev/chainguard/wolfi-base:latest", "--raw"],
+              text=True
+          )
+          import hashlib
+          digest = "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+          wolfi_ref = f"cgr.dev/chainguard/wolfi-base@{digest}"
+
+          print(f"Keycloak: {kc_ver} (sha1={kc_sha1})")
+          print(f"Temurin JRE: {jre_ver} ({jre_url})")
+          print(f"Wolfi Base: {wolfi_ref}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"keycloak_version={kc_ver}\n")
+              f.write(f"keycloak_sha1={kc_sha1}\n")
+              f.write(f"jre_version={jre_ver}\n")
+              f.write(f"jre_url={jre_url}\n")
+              f.write(f"jre_sha256={jre_sha}\n")
+              f.write(f"wolfi_base_image={wolfi_ref}\n")
+          PY
+
+      - name: Check if pins or upstream security updates require rebuild
         id: check
         env:
-          VERSION: ${{ steps.resolve.outputs.version }}
+          KC_VER: ${{ steps.resolve.outputs.keycloak_version }}
+          JRE_VER: ${{ steps.resolve.outputs.jre_version }}
+          WOLFI_IMG: ${{ steps.resolve.outputs.wolfi_base_image }}
           FORCE: ${{ github.event.inputs.force_build }}
         run: |
-          IMAGE_REF="${REGISTRY}/${IMAGE_NAME,,}:${VERSION}"
-          if [ "${{ github.event_name }}" != "schedule" ] || [ "$FORCE" = "true" ]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          CUR_KC=$(grep -m1 '^ARG KEYCLOAK_VERSION=' Dockerfile | cut -d= -f2)
+          CUR_JRE=$(grep -m1 '^ARG JRE_VERSION=' Dockerfile | cut -d= -f2)
+          CUR_WOLFI=$(grep -m1 '^ARG WOLFI_BASE_IMAGE=' Dockerfile | cut -d= -f2)
+
+          PINS_CHANGED="false"
+          if [ "$CUR_KC" != "$KC_VER" ] || [ "$CUR_JRE" != "$JRE_VER" ] || [ "$CUR_WOLFI" != "$WOLFI_IMG" ]; then
+            PINS_CHANGED="true"
           fi
-          if docker manifest inspect "$IMAGE_REF" >/dev/null 2>&1; then
-            echo "Image $IMAGE_REF already exists; skipping scheduled build."
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "New stable version $VERSION detected; triggering build."
+          echo "pins_changed=$PINS_CHANGED" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "$FORCE" = "true" ] || [ "$PINS_CHANGED" = "true" ]; then
             echo "should_build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No updates detected on schedule; skipping build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
           fi
 
   build-and-push:
-    needs: resolve-version
-    if: needs.resolve-version.outputs.should_build == 'true'
+    needs: resolve-updates
+    if: needs.resolve-updates.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Sync Dockerfile default KEYCLOAK_VERSION
+      - name: Update pinned versions in Dockerfile if changed
+        if: needs.resolve-updates.outputs.pins_changed == 'true'
         env:
-          VERSION: ${{ needs.resolve-version.outputs.version }}
+          KC_VER: ${{ needs.resolve-updates.outputs.keycloak_version }}
+          KC_SHA1: ${{ needs.resolve-updates.outputs.keycloak_sha1 }}
+          JRE_VER: ${{ needs.resolve-updates.outputs.jre_version }}
+          JRE_URL: ${{ needs.resolve-updates.outputs.jre_url }}
+          JRE_SHA256: ${{ needs.resolve-updates.outputs.jre_sha256 }}
+          WOLFI_IMG: ${{ needs.resolve-updates.outputs.wolfi_base_image }}
         run: |
-          CURRENT=$(grep -m1 '^ARG KEYCLOAK_VERSION=' Dockerfile | cut -d= -f2)
-          if [ "$CURRENT" != "$VERSION" ]; then
-            sed -i "s/^ARG KEYCLOAK_VERSION=.*/ARG KEYCLOAK_VERSION=${VERSION}/" Dockerfile
+          python3 - << 'PY'
+          import os, re
+          with open("Dockerfile") as f:
+              content = f.read()
+          replacements = {
+              "WOLFI_BASE_IMAGE": os.environ["WOLFI_IMG"],
+              "KEYCLOAK_VERSION": os.environ["KC_VER"],
+              "KEYCLOAK_SHA1": os.environ["KC_SHA1"],
+              "JRE_VERSION": os.environ["JRE_VER"],
+              "JRE_URL": os.environ["JRE_URL"],
+              "JRE_SHA256": os.environ["JRE_SHA256"],
+          }
+          for k, v in replacements.items():
+              content = re.sub(rf"^ARG {k}=.*", f"ARG {k}={v}", content, flags=re.MULTILINE)
+          with open("Dockerfile", "w") as f:
+              f.write(content)
+          PY
+          if ! git diff --quiet Dockerfile; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add Dockerfile
-            git commit -m "chore(keycloak): bump base version to ${VERSION}"
+            git commit -m "chore(deps): update Keycloak ${{ needs.resolve-updates.outputs.keycloak_version }} / Temurin ${{ needs.resolve-updates.outputs.jre_version }} / Wolfi"
             git push origin HEAD:main
           fi
 
@@ -122,19 +185,47 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=${{ needs.resolve-version.outputs.version }}
+            type=raw,value=${{ needs.resolve-updates.outputs.keycloak_version }}
             type=raw,value=latest
             type=sha,prefix=sha-
 
-      - name: Build and push OCI 1.1 image
-        id: build
+      - name: Build OCI 1.1 image locally for Trivy scan
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          platforms: linux/amd64
+          build-args: |
+            WOLFI_BASE_IMAGE=${{ needs.resolve-updates.outputs.wolfi_base_image }}
+            KEYCLOAK_VERSION=${{ needs.resolve-updates.outputs.keycloak_version }}
+            KEYCLOAK_SHA1=${{ needs.resolve-updates.outputs.keycloak_sha1 }}
+            JRE_VERSION=${{ needs.resolve-updates.outputs.jre_version }}
+            JRE_URL=${{ needs.resolve-updates.outputs.jre_url }}
+            JRE_SHA256=${{ needs.resolve-updates.outputs.jre_sha256 }}
+          tags: keycloak-oci:scan
+
+      - name: Run Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: keycloak-oci:scan
+          format: table
+          exit-code: "0"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: Push OCI 1.1 image to GHCR
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           platforms: linux/amd64
           build-args: |
-            KEYCLOAK_VERSION=${{ needs.resolve-version.outputs.version }}
+            WOLFI_BASE_IMAGE=${{ needs.resolve-updates.outputs.wolfi_base_image }}
+            KEYCLOAK_VERSION=${{ needs.resolve-updates.outputs.keycloak_version }}
+            KEYCLOAK_SHA1=${{ needs.resolve-updates.outputs.keycloak_sha1 }}
+            JRE_VERSION=${{ needs.resolve-updates.outputs.jre_version }}
+            JRE_URL=${{ needs.resolve-updates.outputs.jre_url }}
+            JRE_SHA256=${{ needs.resolve-updates.outputs.jre_sha256 }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=registry,oci-mediatypes=true
@@ -143,7 +234,7 @@ jobs:
 
       - name: Verify OCI 1.1 manifest
         env:
-          VERSION: ${{ needs.resolve-version.outputs.version }}
+          VERSION: ${{ needs.resolve-updates.outputs.keycloak_version }}
         run: |
           IMAGE_REF="${REGISTRY}/${IMAGE_NAME,,}:${VERSION}"
           docker buildx imagetools inspect "$IMAGE_REF" --raw | head -c 1000

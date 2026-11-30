@@ -1,6 +1,6 @@
-# keycloak-oci
+# keycloak-oci (Wolfi OS + Eclipse Temurin 21)
 
-Pre-built **OCI 1.1** container image based on the official `quay.io/keycloak/keycloak` distribution, automatically kept up to date with the latest stable Keycloak release.
+Hardened **OCI 1.1** Keycloak image built on **Wolfi OS** (`cgr.dev/chainguard/wolfi-base`) + **Eclipse Temurin 21 JRE** + official Keycloak distribution, automatically updated daily for security patches across all three layers.
 
 ## Baked-in Build-Time Options (`kc.sh build`)
 
@@ -8,8 +8,8 @@ Pre-built **OCI 1.1** container image based on the official `quay.io/keycloak/ke
 |---|---|---|
 | `KC_DB` | `postgres` | PostgreSQL JDBC driver & dialect |
 | `KC_HTTP_RELATIVE_PATH` | `/auth` | Serves Keycloak under `/auth` |
-| `KC_HEALTH_ENABLED` | `true` | Exposes `/auth/health/{live,ready,started}` on management port `9000` |
-| `KC_METRICS_ENABLED` | `true` | Exposes `/auth/metrics` on management port `9000` |
+| `KC_HEALTH_ENABLED` | `true` | Exposes `/auth/health/{live,ready,started}` on port `9000` |
+| `KC_METRICS_ENABLED` | `true` | Exposes `/auth/metrics` on port `9000` |
 | `KC_CACHE` | `ispn` | Infinispan distributed cache |
 | `KC_CACHE_STACK` | `kubernetes` | Kubernetes DNS_PING discovery for multi-replica clusters |
 | `KC_FEATURES` | `opentelemetry-metrics,opentelemetry-logs` | Enables OTel metrics & logs (`opentelemetry` tracing is enabled by default) |
@@ -17,12 +17,14 @@ Pre-built **OCI 1.1** container image based on the official `quay.io/keycloak/ke
 | `KC_TELEMETRY_METRICS_ENABLED` | `true` | Enables OpenTelemetry OTLP metrics export |
 | `KC_TELEMETRY_LOGS_ENABLED` | `true` | Enables OpenTelemetry OTLP logs export |
 
-## Automation & OCI 1.1 Publishing
+## Continuous Security Updates & OCI 1.1
 
-The GitHub Actions workflow [`.github/workflows/release.yml`](.github/workflows/release.yml):
-1. Runs daily at `03:00 UTC` (and on `push` to `main` or manual `workflow_dispatch`).
-2. Resolves the latest non-prerelease tag from `keycloak/keycloak`.
-3. Builds and pushes an **OCI 1.1** image (`oci-mediatypes=true`, `provenance=mode=max`, `sbom=true`) to `ghcr.io/taha2samy-3/keycloak-oci`.
+The GitHub Actions workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) runs daily at `03:00 UTC` and checks:
+1. **Keycloak** latest stable release + SHA-1 verification.
+2. **Eclipse Temurin 21 JRE** latest release from Adoptium API + SHA-256 verification.
+3. **Wolfi OS** (`cgr.dev/chainguard/wolfi-base`) latest digest + fresh `apk` packages.
+
+Whenever any of the three updates, CI updates `Dockerfile`, runs a **Trivy** (`CRITICAL,HIGH`) scan, and publishes an **OCI 1.1** image (`oci-mediatypes=true`, `provenance=mode=max`, `sbom=true`) to `ghcr.io/taha2samy-3/keycloak-oci`.
 
 ## Bitnami Helm Chart Usage
 
