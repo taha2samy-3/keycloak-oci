@@ -52,6 +52,9 @@ ENV KC_DB=postgres \
     KC_TELEMETRY_METRICS_ENABLED=true \
     KC_TELEMETRY_LOGS_ENABLED=true
 
+# Custom Keycloakify themes / providers
+COPY providers/*.jar /opt/keycloak/providers/
+
 RUN /opt/keycloak/bin/kc.sh build
 
 # -----------------------------------------------------------------------------
