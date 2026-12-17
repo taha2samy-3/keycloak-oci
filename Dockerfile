@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG WOLFI_BASE_IMAGE=cgr.dev/chainguard/wolfi-base@sha256:cfff18f50a493b2187d38f35387a4ba2c906ecbc9fc80c3434fdb526837ed063
+ARG WOLFI_BASE_IMAGE=cgr.dev/chainguard/wolfi-base@sha256:349d1adbd25aa286f696c7b98fecf82e61949dffb6bc10f408958125ef678464
 ARG KEYCLOAK_VERSION=26.8.3
 ARG KEYCLOAK_SHA1=00a56ebe059cfc5dd829131b717f43ab3f867c2e
 ARG JRE_VERSION=21.0.13.1+2
